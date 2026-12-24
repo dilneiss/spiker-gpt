@@ -36,10 +36,29 @@ export const waitFor = <T>(check: () => T | Promise<T>, options: { timeout?: num
  */
 
 export let dom: JSDOM | null = null;
+let storageBinding: { original: PropertyDescriptor | undefined } | null = null;
+
+/** Mirror the browser's storage global using this JSDOM window, not Node's storage. */
+function bindWindowStorage(w: JSDOM['window']): void {
+  storageBinding ??= { original: Object.getOwnPropertyDescriptor(globalThis, 'localStorage') };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true, writable: true, value: w.localStorage
+  });
+}
+
 /** Closes the booted window, for a test that boots a second one. */
 export function closeDom(): void {
-  dom?.window.close();
-  dom = null;
+  try {
+    dom?.window.close();
+  } finally {
+    dom = null;
+    if (storageBinding) {
+      const { original } = storageBinding;
+      storageBinding = null;
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  }
 }
 afterEach(() => {
   closeDom();
@@ -175,6 +194,7 @@ export async function boot(events: SessionEvent[], selectExisting = true, paused
   const html = await fs.readFile(path.join(process.cwd(), 'src', 'renderer', 'index.html'), 'utf8');
   dom = new JSDOM(html, { url: 'https://local.test/', pretendToBeVisual: true });
   const w = dom.window;
+  bindWindowStorage(w);
   w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   w.HTMLDialogElement.prototype.close = function () { this.open = false; };
   Object.assign(globalThis, {
